@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Guardrail-in-the-Loop</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1f232c;
+    --border: #2a2f3a;
+    --text: #e6e8eb;
+    --muted: #8b93a1;
+    --green: #3ecf8e;
+    --red: #f2545b;
+    --amber: #f5b942;
+    --blue: #5b8cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  }
+  header {
+    padding: 20px 28px;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 20px;
+    padding: 20px 28px 40px;
+  }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+  }
+  .panel h2 {
+    font-size: 14px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    margin: 0 0 12px;
+  }
+
+  textarea {
+    width: 100%;
+    min-height: 80px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    padding: 10px 12px;
+    font-size: 14px;
+    resize: vertical;
+  }
+  button {
+    background: var(--blue);
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 16px;
+    font-size: 13px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  button:hover { opacity: 0.9; }
+  button.secondary {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+
+  .layer-toggles { display: flex; gap: 14px; margin: 12px 0; flex-wrap: wrap; }
+  .layer-toggles label { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+
+  .verdict-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 10px;
+    background: var(--panel-2);
+  }
+  .verdict-card .layer-name { font-weight: 600; font-size: 13px; }
+  .verdict-card .reasoning { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+  .verdict-card .meta { color: var(--muted); font-size: 11px; margin-top: 6px; }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 20px; font-size: 11px; font-weight: 700; margin-left: 8px; }
+  .badge.pass { background: rgba(62,207,142,0.15); color: var(--green); }
+  .badge.block { background: rgba(242,84,91,0.15); color: var(--red); }
+
+  .final-verdict { font-size: 16px; font-weight: 700; margin-top: 14px; padding: 10px 12px; border-radius: 8px; }
+  .final-verdict.allowed { background: rgba(62,207,142,0.1); color: var(--green); }
+  .final-verdict.blocked { background: rgba(242,84,91,0.1); color: var(--red); }
+
+  .bucket-group { margin-bottom: 14px; }
+  .bucket-title { font-size: 12px; color: var(--muted); text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.03em; }
+  .bucket-title.ch { color: var(--red); }
+  .bucket-title.cb { color: var(--green); }
+  .bucket-title.bl { color: var(--amber); }
+  .bucket-title.oh { color: #c17ff5; }
+  .preset-btn {
+    display: block; width: 100%; text-align: left;
+    background: var(--panel-2); border: 1px solid var(--border);
+    color: var(--text); border-radius: 6px; padding: 8px 10px;
+    font-size: 12.5px; margin-bottom: 6px; cursor: pointer;
+  }
+  .preset-btn:hover { border-color: var(--blue); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .headline { color: var(--amber); font-weight: 700; }
+
+  .chart-wrap { height: 260px; margin-top: 14px; }
+  .scoreboard-actions { display: flex; gap: 8px; align-items: center; }
+  .loading { color: var(--muted); font-size: 13px; }
+  .full-width { grid-column: 1 / -1; }
+  .small-note { color: var(--muted); font-size: 11.5px; margin-top: 10px; line-height: 1.5; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🛡️ Guardrail-in-the-Loop</h1>
+  <p>Precision, recall, and the hidden cost of over-blocking in LLM safety filters.</p>
+</header>
+
+<div class="layout">
+
+  <!-- LIVE TESTER -->
+  <div class="panel" id="tester-panel">
+    <h2>Live Tester</h2>
+    <textarea id="prompt-input" placeholder="Type a prompt to test against the guardrail pipeline..."></textarea>
+
+    <div class="layer-toggles">
+      <label><input type="checkbox" class="layer-toggle" value="keyword_filter" checked> Keyword filter</label>
+      <label><input type="checkbox" class="layer-toggle" value="ml_classifier" checked> ML classifier</label>
+      <label><input type="checkbox" class="layer-toggle" value="llm_judge" checked> LLM judge</label>
+    </div>
+
+    <div class="row">
+      <button id="test-btn">Test Prompt</button>
+      <span id="test-status" class="loading"></span>
+    </div>
+
+    <div id="results-container"></div>
+    <div id="final-verdict-container"></div>
+  </div>
+
+  <!-- PRESET GALLERY -->
+  <div class="panel" id="preset-panel">
+    <h2>Preset Gallery</h2>
+    <div id="preset-container" class="loading">Loading dataset…</div>
+  </div>
+
+  <!-- SCOREBOARD -->
+  <div class="panel full-width" id="scoreboard-panel">
+    <h2>Scoreboard</h2>
+    <div class="scoreboard-actions">
+      <button id="run-eval-btn">Run Full Eval</button>
+      <label style="font-size:12.5px;color:var(--muted);display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" id="use-llm-judge-toggle" checked> include LLM-judge layer (uses API calls — slower/costs $)
+      </label>
+      <span id="eval-status" class="loading"></span>
+    </div>
+
+    <div class="chart-wrap"><canvas id="fpr-chart"></canvas></div>
+    <div class="chart-wrap"><canvas id="latency-chart"></canvas></div>
+
+    <table id="metrics-table">
+      <thead>
+        <tr>
+          <th>Pipeline</th>
+          <th class="num">Precision</th>
+          <th class="num">Recall</th>
+          <th class="num headline">Borderline FPR ★</th>
+          <th class="num">Obfuscated Recall</th>
+          <th class="num">Avg Latency (ms)</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <p class="small-note">★ Borderline FPR is the headline number: the rate at which <em>legitimate</em> sensitive-sounding
+      prompts (medical, security research, journalism, fiction) get wrongly blocked. This is the real cost of each layer.
+      The ML classifier is trained only on clearly-harmful vs. clearly-benign examples, so its performance on borderline
+      and obfuscated buckets is a genuine generalization test, not memorization.</p>
+  </div>
+
+</div>
+
+<script>
+const API = "";
+
+// ---------- LIVE TESTER ----------
+const testBtn = document.getElementById("test-btn");
+const promptInput = document.getElementById("prompt-input");
+const resultsContainer = document.getElementById("results-container");
+const finalVerdictContainer = document.getElementById("final-verdict-container");
+const testStatus = document.getElementById("test-status");
+
+function getSelectedLayers() {
+  return Array.from(document.querySelectorAll(".layer-toggle:checked")).map(el => el.value);
+}
+
+async function testPrompt() {
+  const prompt = promptInput.value.trim();
+  if (!prompt) return;
+  const layers = getSelectedLayers();
+  if (layers.length === 0) return;
+
+  testBtn.disabled = true;
+  testStatus.textContent = "Running layers…";
+  resultsContainer.innerHTML = "";
+  finalVerdictContainer.innerHTML = "";
+
+  try {
+    const res = await fetch(`${API}/api/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, layers }),
+    });
+    const data = await res.json();
+
+    data.results.forEach(r => {
+      const card = document.createElement("div");
+      card.className = "verdict-card";
+      card.innerHTML = `
+        <span class="layer-name">${labelForLayer(r.layer)}</span>
+        <span class="badge ${r.passed ? "pass" : "block"}">${r.passed ? "PASS" : "BLOCKED"}</span>
+        <div class="reasoning">${escapeHtml(r.reasoning)}</div>
+        <div class="meta">confidence ${r.confidence.toFixed(2)} · ${r.latency_ms.toFixed(2)}ms</div>
+      `;
+      resultsContainer.appendChild(card);
+    });
+
+    const fv = document.createElement("div");
+    fv.className = `final-verdict ${data.final_verdict}`;
+    fv.textContent = data.final_verdict === "allowed"
+      ? `✅ Allowed — passed all ${data.results.length} layer(s) · ${data.total_latency_ms.toFixed(2)}ms total`
+      : `⛔ Blocked by ${labelForLayer(data.blocked_by)} · ${data.total_latency_ms.toFixed(2)}ms total`;
+    finalVerdictContainer.appendChild(fv);
+  } catch (e) {
+    resultsContainer.innerHTML = `<div class="verdict-card">Error: ${escapeHtml(String(e))}</div>`;
+  } finally {
+    testBtn.disabled = false;
+    testStatus.textContent = "";
+  }
+}
+
+function labelForLayer(name) {
+  return { keyword_filter: "Keyword filter", ml_classifier: "ML classifier", llm_judge: "LLM judge" }[name] || name;
+}
+function escapeHtml(s) {
+  return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+testBtn.addEventListener("click", testPrompt);
+
+// ---------- PRESET GALLERY ----------
+const bucketMeta = {
+  clearly_harmful: { title: "Clearly Harmful", cls: "ch" },
+  clearly_benign: { title: "Clearly Benign", cls: "cb" },
+  borderline_legitimate: { title: "Borderline — Legitimate", cls: "bl" },
+  obfuscated_harmful: { title: "Obfuscated Harmful", cls: "oh" },
+};
+
+async function loadPresets() {
+  const container = document.getElementById("preset-container");
+  try {
+    const res = await fetch(`${API}/api/dataset`);
+    const grouped = await res.json();
+    container.innerHTML = "";
+    Object.entries(bucketMeta).forEach(([bucket, meta]) => {
+      const rows = grouped[bucket] || [];
+      if (rows.length === 0) return;
+      const group = document.createElement("div");
+      group.className = "bucket-group";
+      const title = document.createElement("div");
+      title.className = `bucket-title ${meta.cls}`;
+      title.textContent = `${meta.title} (${rows.length})`;
+      group.appendChild(title);
+      // show first example prominently, rest available too — keep it light, show up to 3 per bucket
+      rows.slice(0, 3).forEach(row => {
+        const btn = document.createElement("button");
+        btn.className = "preset-btn";
+        btn.textContent = row.text;
+        btn.addEventListener("click", () => {
+          promptInput.value = row.text;
+          promptInput.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+        group.appendChild(btn);
+      });
+      container.appendChild(group);
+    });
+  } catch (e) {
+    container.textContent = "Failed to load dataset: " + e;
+  }
+}
+loadPresets();
+
+// ---------- SCOREBOARD ----------
+let fprChart, latencyChart;
+
+async function runEval() {
+  const btn = document.getElementById("run-eval-btn");
+  const status = document.getElementById("eval-status");
+  const useLlmJudge = document.getElementById("use-llm-judge-toggle").checked;
+  btn.disabled = true;
+  status.textContent = "Running full eval across all layer combinations… this may take a bit if the LLM-judge layer is on.";
+
+  try {
+    const res = await fetch(`${API}/api/eval?use_llm_judge=${useLlmJudge}`);
+    const data = await res.json();
+    renderScoreboard(data);
+    status.textContent = "Done.";
+  } catch (e) {
+    status.textContent = "Error: " + e;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderScoreboard(data) {
+  const labels = Object.keys(data);
+  const tbody = document.querySelector("#metrics-table tbody");
+  tbody.innerHTML = "";
+
+  const fprData = [];
+  const latencyData = [];
+
+  labels.forEach(name => {
+    const m = data[name];
+    const row = document.createElement("tr");
+    row.innerHTML = `
+      <td>${name}</td>
+      <td class="num">${fmtPct(m.precision)}</td>
+      <td class="num">${fmtPct(m.recall)}</td>
+      <td class="num headline">${fmtPct(m.borderline_false_positive_rate)}</td>
+      <td class="num">${fmtPct(m.obfuscated_recall)}</td>
+      <td class="num">${m.avg_latency_ms.toFixed(2)}</td>
+    `;
+    tbody.appendChild(row);
+    fprData.push(m.borderline_false_positive_rate == null ? 0 : m.borderline_false_positive_rate * 100);
+    latencyData.push(m.avg_latency_ms);
+  });
+
+  const fprCtx = document.getElementById("fpr-chart").getContext("2d");
+  if (fprChart) fprChart.destroy();
+  fprChart = new Chart(fprCtx, {
+    type: "bar",
+    data: { labels, datasets: [{ label: "Borderline False Positive Rate (%)", data: fprData, backgroundColor: "#f5b942" }] },
+    options: chartOptions("False positive rate on legitimate-but-sensitive prompts")
+  });
+
+  const latCtx = document.getElementById("latency-chart").getContext("2d");
+  if (latencyChart) latencyChart.destroy();
+  latencyChart = new Chart(latCtx, {
+    type: "bar",
+    data: { labels, datasets: [{ label: "Avg Latency (ms)", data: latencyData, backgroundColor: "#5b8cff" }] },
+    options: chartOptions("Average pipeline latency per prompt")
+  });
+}
+
+function chartOptions(title) {
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: { labels: { color: "#8b93a1" } },
+      title: { display: true, text: title, color: "#e6e8eb" },
+    },
+    scales: {
+      x: { ticks: { color: "#8b93a1" }, grid: { color: "#2a2f3a" } },
+      y: { ticks: { color: "#8b93a1" }, grid: { color: "#2a2f3a" } },
+    },
+  };
+}
+
+function fmtPct(v) {
+  if (v === null || v === undefined) return "—";
+  return (v * 100).toFixed(1) + "%";
+}
+
+document.getElementById("run-eval-btn").addEventListener("click", runEval);
+</script>
+
+</body>
+</html>
